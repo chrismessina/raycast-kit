@@ -38,7 +38,7 @@ export interface ShowErrorOptions {
    * ```ts
    * const missing = getErrorMessage(error).includes("ENOENT");
    * await showError(error, {
-   *   title: missing ? "Folder Not Found" : "Could Not Reveal in Finder",
+   *   title: missing ? "Folder Not Found" : "Could Not Show in Finder",
    *   message: missing ? "The folder has been moved, renamed, or deleted." : undefined,
    *   copyContext: path,
    * });
