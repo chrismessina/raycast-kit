@@ -26,11 +26,13 @@ npm install @chrismessina/raycast-kit
 import { showError, failToast } from "@chrismessina/raycast-kit";
 import { getErrorMessage, isAbortError } from "@chrismessina/raycast-kit/errors";
 import { countOf } from "@chrismessina/raycast-kit/plural";
+import { formatBytes } from "@chrismessina/raycast-kit/bytes";
 
 await showError(error, { title: "Couldn't Load Devices" });  // toast + Copy Error, redacted
 failToast(toast, error, { title: "Export Failed" });         // same, on an existing toast
 getErrorMessage(error);                                      // never "[object Object]"
 countOf(1, "device");                                        // "1 device", not "1 devices"
+formatBytes(1536);                                           // "1.5 KB"
 ```
 
 > **One rule before your first import:** UI code imports the root; **pure logic and
@@ -279,6 +281,41 @@ which 19 of 24 extensions already import. This package holds only what encodes a
 Empty-state components (`List.EmptyView`, 55 uses / 15 repos) are the strongest
 v0.2.0 candidate — they need JSX, and the collapsed-newline rule is worth encoding
 in a component.
+
+## `formatBytes(bytes, options)`
+
+```ts
+import { formatBytes, formatSpeed } from "@chrismessina/raycast-kit";
+
+formatBytes(0);          // "0 B"
+formatBytes(512);        // "512 B"    — bytes are always whole
+formatBytes(1536);       // "1.5 KB"
+formatBytes(1073741824); // "1.0 GB"
+formatSpeed(1536);       // "1.5 KB/s"
+```
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `base` | `1024` | Divisor between units. `1000` matches macOS Finder. |
+| `precision` | `1` | Fraction digits for KB and above. Bytes stay whole regardless. |
+| `trimZeros` | `false` | `1 MB` instead of `1.0 MB`. |
+
+**The default is the developer-tooling convention**, which is what Raycast's audience
+expects: base 1024, one decimal from KB up, whole bytes below. Note it is technically
+mislabelled — dividing by 1024 and calling the result `KB` is what `KiB` means. Pass
+`base: 1000` when the number sits next to something the user can also read in Finder,
+which reports decimal, or the two will disagree by ~7% at GB.
+
+The two conventions do **not** always render differently: at the default `precision: 1`
+the 4.9% gap at MB rounds away and 1 MiB reads `"1.0 MB"` under both. It shows at GB
+(`"1.0 GB"` vs `"1.1 GB"`) or at higher precision.
+
+`0`, negatives, `NaN` and `Infinity` all return `"0 B"` rather than indexing the unit
+ladder out of bounds — `Math.log(0)` is `-Infinity` and `Math.log(-1)` is `NaN`, either
+of which otherwise puts `"NaN undefined"` on screen. The ladder clamps at `PB`.
+
+`formatSpeed` takes the same options, so a progress line's rate and its total cannot
+silently end up on different bases.
 
 ## License
 

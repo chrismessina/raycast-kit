@@ -1,6 +1,6 @@
 {
   "name": "@chrismessina/raycast-kit",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "House-style primitives for Raycast extensions: failure toasts that always carry a Copy Error action, safe error unwrapping, and count-aware copy",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./bytes": {
+      "types": "./dist/bytes.d.ts",
+      "default": "./dist/bytes.js"
     },
     "./errors": {
       "types": "./dist/errors.d.ts",
