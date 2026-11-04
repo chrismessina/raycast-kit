@@ -10,6 +10,13 @@
  */
 
 export { getErrorMessage, isAbortError, redactSecrets } from "./errors";
-export { showError, failToast, buildClipboardText, COPY_ERROR_TITLE, type ShowErrorOptions } from "./toast";
+export {
+  showError,
+  failToast,
+  onErrorToast,
+  buildClipboardText,
+  COPY_ERROR_TITLE,
+  type ShowErrorOptions,
+} from "./toast";
 export { countOf, plural, type CountOptions } from "./plural";
 export { formatBytes, formatSpeed, type FormatBytesOptions } from "./bytes";

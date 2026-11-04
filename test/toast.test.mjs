@@ -9,7 +9,12 @@ import { test } from "node:test";
  */
 const calls = { toasts: [], copies: [] };
 
+const COPY_SHORTCUT = { modifiers: ["cmd", "shift"], key: "c" };
+
 const stub = {
+  environment: { launchType: "userInitiated" },
+  LaunchType: { Background: "background", UserInitiated: "userInitiated" },
+  Keyboard: { Shortcut: { Common: { Copy: COPY_SHORTCUT } } },
   Toast: {
     Style: { Failure: "FAILURE", Success: "SUCCESS", Animated: "ANIMATED" },
   },
@@ -32,7 +37,7 @@ Module._load = function (request, parent, isMain) {
   return originalLoad.call(this, request, parent, isMain);
 };
 
-const { showError, failToast, buildClipboardText, COPY_ERROR_TITLE } = await import("../dist/index.js");
+const { showError, failToast, buildClipboardText, onErrorToast, COPY_ERROR_TITLE } = await import("../dist/index.js");
 
 function reset() {
   calls.toasts.length = 0;
@@ -308,4 +313,117 @@ test("buildClipboardText: includes stack frames but drops the redundant first li
 test("buildClipboardText: no stack section for non-Error values", () => {
   const text = buildClipboardText({ title: "Failed", errorMessage: "plain", error: "plain" });
   assert.equal(text, "Failed: plain");
+});
+
+// House Style: an action without a shortcut is reachable only by mouse.
+test("showError: Copy Error carries the Common.Copy shortcut", async () => {
+  reset();
+  await showError(new Error("boom"), { title: "Failed" });
+  assert.deepEqual(calls.toasts[0].primaryAction.shortcut, COPY_SHORTCUT);
+});
+
+test("failToast: Copy Error carries the Common.Copy shortcut", () => {
+  const toast = { style: "ANIMATED", title: "Working…" };
+  failToast(toast, new Error("boom"), { title: "Failed" });
+  assert.deepEqual(toast.primaryAction.shortcut, COPY_SHORTCUT);
+});
+
+// B: the standard `cause` carries raw detail to the clipboard, never to the toast.
+test("buildClipboardText: includes the cause after the message", () => {
+  const error = new Error("Cosign didn't provide a valid response.", { cause: "MCP error -32602: Output validation error" });
+  const text = buildClipboardText({ title: "Couldn't Load Profile", errorMessage: error.message, error });
+  assert.match(text, /^Couldn't Load Profile: Cosign didn't provide a valid response\.\n\nCaused by: MCP error -32602: Output validation error/);
+});
+
+test("buildClipboardText: walks a nested cause chain", () => {
+  const error = new Error("outer", { cause: new Error("middle", { cause: "inner" }) });
+  const text = buildClipboardText({ title: "T", errorMessage: "outer", error });
+  assert.ok(text.includes("Caused by: middle\n\nCaused by: inner"), text);
+});
+
+test("buildClipboardText: a cyclic cause chain terminates", () => {
+  const a = new Error("a");
+  const b = new Error("b", { cause: a });
+  a.cause = b;
+  const text = buildClipboardText({ title: "T", errorMessage: "a", error: a });
+  assert.equal(text.match(/Caused by: b/g).length, 1);
+});
+
+test("buildClipboardText: a cause is redacted like the rest", () => {
+  const error = new Error("failed", { cause: "GET https://api.example.com/x?access_token=abcdef1234567890abcdef" });
+  const text = buildClipboardText({ title: "T", errorMessage: "failed", error });
+  assert.ok(!text.includes("abcdef1234567890abcdef"), text);
+});
+
+test("showError: the cause stays out of the toast message", async () => {
+  reset();
+  await showError(new Error("short", { cause: "long raw detail" }), { title: "Failed" });
+  assert.equal(calls.toasts[0].message, "short");
+  calls.toasts[0].primaryAction.onAction();
+  await new Promise((r) => setImmediate(r));
+  assert.ok(calls.copies.at(-1).includes("Caused by: long raw detail"));
+});
+
+// A: an onError for usePromise / useCachedPromise, whose failureToastOptions cannot see the error.
+test("onErrorToast: shows a compliant failure toast", async () => {
+  reset();
+  onErrorToast({ title: "Couldn't Load Funding" })(new Error("boom"));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls.toasts.length, 1);
+  assert.equal(calls.toasts[0].title, "Couldn't Load Funding");
+  assert.equal(calls.toasts[0].primaryAction.title, COPY_ERROR_TITLE);
+});
+
+test("onErrorToast: silent in a background launch", async () => {
+  reset();
+  stub.environment.launchType = "background";
+  try {
+    onErrorToast({ title: "Couldn't Refresh" })(new Error("boom"));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.toasts.length, 0);
+  } finally {
+    stub.environment.launchType = "userInitiated";
+  }
+});
+
+// @raycast/api added Keyboard.Shortcut.Common in 1.56.0; the peer range starts at ^1.0.0.
+test("showError: still toasts on an API without Keyboard.Shortcut.Common", async () => {
+  reset();
+  const saved = stub.Keyboard;
+  stub.Keyboard = { Shortcut: {} };
+  try {
+    await showError(new Error("boom"), { title: "Failed" });
+    assert.equal(calls.toasts.length, 1);
+    assert.equal(calls.toasts[0].primaryAction.title, COPY_ERROR_TITLE);
+    assert.equal(calls.toasts[0].primaryAction.shortcut, undefined);
+  } finally {
+    stub.Keyboard = saved;
+  }
+});
+
+test("failToast: still fails the toast on an API without Keyboard.Shortcut.Common", () => {
+  const saved = stub.Keyboard;
+  stub.Keyboard = { Shortcut: {} };
+  try {
+    const toast = { style: "ANIMATED", title: "Working…" };
+    assert.equal(failToast(toast, new Error("boom"), { title: "Failed" }), true);
+    assert.equal(toast.style, "FAILURE");
+  } finally {
+    stub.Keyboard = saved;
+  }
+});
+
+test("onErrorToast: still toasts on a host without environment or LaunchType", async () => {
+  reset();
+  const { environment, LaunchType } = stub;
+  delete stub.environment;
+  delete stub.LaunchType;
+  try {
+    onErrorToast({ title: "Failed" })(new Error("boom"));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.toasts.length, 1);
+  } finally {
+    stub.environment = environment;
+    stub.LaunchType = LaunchType;
+  }
 });

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0
+
+- **Copy Error now has a shortcut**, ⌘⇧C (`Keyboard.Shortcut.Common.Copy`), on both
+  `showError` and `failToast`. A host older than `@raycast/api` 1.56.0 has no `Common`
+  shortcuts; there the action simply has none, rather than the toast throwing.
+- **Added `onErrorToast(options)`**, an `onError` for `usePromise` / `useCachedPromise` /
+  `useFetch`. Their `failureToastOptions` can't see the error, and their default toast
+  offers Copy Logs or Report Error, not Copy Error. Silent in a background launch.
+- **The clipboard includes the error's `cause` chain** (`Caused by: …`, up to five deep,
+  redacted, cycle-safe). Throw a short message with the raw server or protocol text as
+  `cause`, and the toast stays one line while the bug report keeps the detail.
+
+No breaking changes. Nothing was removed or renamed.
+
 ## 0.2.0
 
 **Added `formatBytes` and `formatSpeed`** (`@chrismessina/raycast-kit/bytes`).

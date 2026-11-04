@@ -11,7 +11,7 @@
  * `showError` makes the compliant thing the easy thing.
  */
 
-import { Clipboard, Toast, showToast } from "@raycast/api";
+import { Clipboard, Keyboard, LaunchType, Toast, environment, showToast } from "@raycast/api";
 
 import { getErrorMessage, isAbortError, redactSecrets } from "./errors";
 
@@ -116,6 +116,7 @@ export async function showError(error: unknown, options: ShowErrorOptions): Prom
 
   const copyAction: Toast.ActionOptions = {
     title: COPY_ERROR_TITLE,
+    shortcut: copyShortcut(),
     onAction: () => {
       // Fire-and-forget: Toast.ActionOptions.onAction is sync `(toast) => void`,
       // so we cannot await here. Swallow rejection rather than raise an
@@ -173,6 +174,7 @@ export function failToast(toast: Toast, error: unknown, options: ShowErrorOption
   toast.message = errorMessage;
   toast.primaryAction = {
     title: COPY_ERROR_TITLE,
+    shortcut: copyShortcut(),
     onAction: () => {
       void Clipboard.copy(clipboardText).catch(() => undefined);
     },
@@ -185,6 +187,27 @@ export function failToast(toast: Toast, error: unknown, options: ShowErrorOption
   toast.secondaryAction = action;
 
   return true;
+}
+
+/**
+ * An `onError` for `usePromise` / `useCachedPromise` / `useFetch`.
+ *
+ * Their `failureToastOptions` cannot see the error, so they cannot pass `copyContext`, and
+ * their default toast offers Copy Logs or Report Error rather than Copy Error. Passing this
+ * as `onError` replaces that toast with a compliant one. It stays silent when the command
+ * was launched in the background (a menu-bar or interval refresh), where no one is looking
+ * and `@raycast/utils` would not toast either.
+ *
+ * @example
+ * useCachedPromise(fetchFunding, [id], { onError: onErrorToast({ title: "Couldn't Load Funding" }) });
+ */
+export function onErrorToast(options: ShowErrorOptions): (error: unknown) => void {
+  return (error) => {
+    if (isBackgroundLaunch()) {
+      return;
+    }
+    void showError(error, options).catch(() => undefined);
+  };
 }
 
 /**
@@ -206,6 +229,17 @@ export function buildClipboardText(input: {
 
   if (copyContext?.trim()) {
     parts.push(copyContext.trim());
+  }
+
+  // The standard `cause` chain: where code keeps the raw detail (a server's protocol
+  // error, the response body) behind a short, readable message. It belongs in the bug
+  // report, never in the toast. Bounded, and a cycle stops the walk.
+  const seen = new Set<unknown>([error]);
+  let cause = readCause(error);
+  for (let depth = 0; cause !== undefined && !seen.has(cause) && depth < MAX_CAUSES; depth++) {
+    seen.add(cause);
+    parts.push(`Caused by: ${getErrorMessage(cause)}`);
+    cause = readCause(cause);
   }
 
   // A stack is the single most useful thing in a bug report — include it when the
@@ -231,4 +265,34 @@ export function buildClipboardText(input: {
   // can embed a credential-bearing path — neither passes through `getErrorMessage`,
   // so this is the only place they get scrubbed before reaching the clipboard.
   return redactSecrets(parts.join("\n\n"));
+}
+
+const MAX_CAUSES = 5;
+
+/** True in a background launch. Read defensively: the peer range starts at ^1.0.0. */
+function isBackgroundLaunch(): boolean {
+  const env = environment as Partial<typeof environment> | undefined;
+  const background = (LaunchType as Partial<typeof LaunchType> | undefined)?.Background ?? "background";
+  return env?.launchType === background;
+}
+
+/**
+ * ⌘⇧C (`Keyboard.Shortcut.Common.Copy`), or undefined on a host older than `@raycast/api`
+ * 1.56.0, which has no `Common` shortcuts. The peer range starts at ^1.0.0, and reading
+ * `.Copy` off a missing namespace would throw inside the error toast itself.
+ */
+function copyShortcut(): Keyboard.Shortcut | undefined {
+  return (Keyboard as Partial<typeof Keyboard> | undefined)?.Shortcut?.Common?.Copy;
+}
+
+/** `error.cause`, read defensively (a getter can throw); undefined when absent. */
+function readCause(error: unknown): unknown {
+  if (!error || typeof error !== "object") {
+    return undefined;
+  }
+  try {
+    return (error as { cause?: unknown }).cause ?? undefined;
+  } catch {
+    return undefined;
+  }
 }

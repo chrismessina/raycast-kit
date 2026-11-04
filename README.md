@@ -23,13 +23,14 @@ npm install @chrismessina/raycast-kit
 ## At a glance
 
 ```ts
-import { showError, failToast } from "@chrismessina/raycast-kit";
+import { showError, failToast, onErrorToast } from "@chrismessina/raycast-kit";
 import { getErrorMessage, isAbortError } from "@chrismessina/raycast-kit/errors";
 import { countOf } from "@chrismessina/raycast-kit/plural";
 import { formatBytes } from "@chrismessina/raycast-kit/bytes";
 
 await showError(error, { title: "Couldn't Load Devices" });  // toast + Copy Error, redacted
 failToast(toast, error, { title: "Export Failed" });         // same, on an existing toast
+useCachedPromise(load, [], { onError: onErrorToast({ title: "Couldn't Load" }) }); // same, for a hook
 getErrorMessage(error);                                      // never "[object Object]"
 countOf(1, "device");                                        // "1 device", not "1 devices"
 formatBytes(1536);                                           // "1.5 KB"
@@ -44,15 +45,16 @@ formatBytes(1536);                                           // "1.5 KB"
 
 `showError` and `failToast` both guarantee, by construction:
 
-- **A Copy Error action.** An error the user can't copy is an error they can't report.
+- **A Copy Error action, with the ⌘⇧C shortcut** (`Keyboard.Shortcut.Common.Copy`, on
+  `@raycast/api` 1.56.0 and later). An error the user can't copy is an error they can't report.
 - **Redaction before the text reaches the toast *or* the clipboard.** Bearer tokens,
   labeled secrets, provider-shaped keys, JWTs, PEM blocks, AWS key ids, URL-authority
   credentials, emails. This is the one worth caring about even if you skip the rest —
   see below.
 - **Aborts swallowed.** A user typing the next keystroke cancels the in-flight request;
   that isn't a failure and shouldn't toast.
-- **A clipboard payload richer than the toast** — title, message, stack frames, and any
-  request context you pass.
+- **A clipboard payload richer than the toast** — title, message, the error's `cause`
+  chain, stack frames, and any request context you pass.
 
 ## Why this exists
 
@@ -112,7 +114,15 @@ await showError(error, {
 
 - **Copy Error is always primary**; your `action` becomes secondary.
 - **The clipboard gets more than the toast shows** — title, message, your
-  `copyContext`, and the stack frames when the thrown value had a stack.
+  `copyContext`, the error's `cause` chain, and the stack frames when the thrown value
+  had a stack.
+- **Keep raw detail in `cause`.** When the underlying text is protocol or server output a
+  person can't act on, throw a short message and attach the raw text as the standard
+  `cause`. The toast shows one line; Copy Error copies `Caused by: …` for the bug report:
+
+  ```ts
+  throw new Error("Cosign didn't provide a valid response.", { cause: rpcError.message });
+  ```
 - **Aborts are swallowed by default.** A user typing the next keystroke cancels
   the in-flight request; that is not a failure and shouldn't toast. Pass
   `ignoreAbort: false` to opt out.
@@ -143,6 +153,24 @@ hand costs six lines every time.
 **It clears a stale `secondaryAction`.** A progress toast usually carries a "Cancel"
 for the work that just failed; leaving it attached offers an action that no longer
 means anything. Pass `action` to set a new one (typically "Try Again").
+
+## `onErrorToast(options)`
+
+An `onError` for `usePromise`, `useCachedPromise` and `useFetch` from `@raycast/utils`.
+Their `failureToastOptions` can't see the error (so no `copyContext`), and their default
+toast offers Copy Logs or Report Error rather than Copy Error. Passing this as `onError`
+replaces that toast with a `showError` one.
+
+```ts
+import { onErrorToast } from "@chrismessina/raycast-kit";
+
+const { data } = useCachedPromise(fetchFunding, [id], {
+  onError: onErrorToast({ title: "Couldn't Load Funding" }),
+});
+```
+
+It stays silent when the command was launched in the background (a menu-bar or interval
+refresh), where no one is looking and `@raycast/utils` wouldn't toast either.
 
 ## `getErrorMessage(error: unknown)`
 
@@ -230,9 +258,10 @@ an explicit plural for the rest.
 | Import from | Gives you | Needs the Raycast runtime? |
 | --- | --- | --- |
 | `@chrismessina/raycast-kit` | everything (convenience barrel) | **yes** |
-| `@chrismessina/raycast-kit/toast` | `showError`, `failToast`, `buildClipboardText` | **yes** |
+| `@chrismessina/raycast-kit/toast` | `showError`, `failToast`, `onErrorToast`, `buildClipboardText` | **yes** |
 | `@chrismessina/raycast-kit/errors` | `getErrorMessage`, `isAbortError`, `redactSecrets` | no |
 | `@chrismessina/raycast-kit/plural` | `countOf`, `plural` | no |
+| `@chrismessina/raycast-kit/bytes` | `formatBytes`, `formatSpeed` | no |
 
 **Why the split:** `@raycast/api` ships **types only** — no loadable JavaScript. The
 Raycast host injects it at runtime, so it cannot resolve under plain `node`, `tsx`, or
@@ -261,7 +290,7 @@ hand-rolled duplicate helper before they found the subpath.)*
 ```bash
 npm install
 npm run build      # tsc → dist/
-npm test           # node --test (83 tests)
+npm test           # node --test
 npm run typecheck  # tsc --noEmit
 ```
 
